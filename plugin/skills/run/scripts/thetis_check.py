@@ -7,7 +7,9 @@ Usage: thetis_check.py [repo-path] [--offline] [--no-gitleaks] [--out DIR] [--js
   ~/.thetis-check/reports/ (or --out) and is printed.
 - No AI. Every rating comes from the rules in this file.
 - Network: only check 12 (npm audit), which sends your dependency list (package
-  names and versions, never code) to the npm registry. --offline skips it.
+  names and versions, never code) to the public npm registry. It runs npm without
+  your npm login or settings. --offline skips it.
+- Never opens secret files, personal settings files or data dumps.
 - Secret values are never printed or saved: findings say where, never what.
 
 Ratings: R needs fixing · A weak spot · OK nothing found by this basic check ·
@@ -20,9 +22,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 SITE = "https://thetis.benhowdle.im"
 EMAIL = "hello@benhowdle.im"
 
@@ -480,6 +483,36 @@ def check_11(repo, opts):
     return r
 
 
+# What npm needs to start and find its cache, and nothing else: no npm login or other settings.
+NPM_ENV = ("PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "COMSPEC", "PATHEXT",
+           "APPDATA", "LOCALAPPDATA", "LANG")
+
+
+def npm_audit(repo, folder):
+    """npm audit on a copy of one folder's lockfile and package.json files (workspaces included), run as a
+    fresh npm against the public registry: no npm login, no personal, global or project .npmrc.
+    It sends package names and versions only."""
+    prefix = f"{folder}/" if folder else ""
+    copies = [f for f in repo.files if f.startswith(prefix) and (os.path.basename(f) == "package.json"
+                                                               or f[len(prefix):] in ("package-lock.json", "npm-shrinkwrap.json"))]
+    with tempfile.TemporaryDirectory(prefix="thetis-audit-") as tmp:
+        work = os.path.join(tmp, "app")
+        for f in copies:
+            dest = os.path.join(work, f[len(prefix):])
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(os.path.join(repo.root, f), dest)
+        # Empty config files stand in for the user's and global .npmrc (npm won't take one file for both).
+        empty = {}
+        for kind in ("user", "global"):
+            empty[kind] = os.path.join(tmp, f"{kind}.npmrc")
+            open(empty[kind], "w").close()
+        env = {k: os.environ[k] for k in NPM_ENV if k in os.environ}
+        env.update(npm_config_userconfig=empty["user"], npm_config_globalconfig=empty["global"],
+                   npm_config_update_notifier="false", npm_config_fund="false")
+        return subprocess.run(["npm", "audit", "--omit=dev", "--json", "--registry=https://registry.npmjs.org/"],
+                              cwd=work, env=env, capture_output=True, text=True, timeout=180)
+
+
 SENSITIVE_PKG = re.compile(r"(jwt|jose|jsonwebtoken|passport|oauth|auth|session|cookie|crypto|bcrypt|argon|stripe|"
                            r"sanitize|dompurify|xss|helmet|cors|multer|busboy|formidable|express|next|hono|fastify|axios|undici)", re.I)
 
@@ -503,15 +536,17 @@ def check_12(repo, opts):
         return r
     vulns, audited = {}, []
     for d in locks[:6]:
-        out = subprocess.run(["npm", "audit", "--omit=dev", "--json"], cwd=os.path.join(repo.root, d),
-                             capture_output=True, text=True)
         try:
-            vulns.update(json.loads(out.stdout).get("vulnerabilities") or {})
-            audited.append(d or ".")
-        except ValueError:
+            data = json.loads(npm_audit(repo, d).stdout)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
             continue
+        # When the registry can't be reached, npm replies with an error object instead of an audit.
+        if not isinstance(data, dict) or "vulnerabilities" not in data:
+            continue
+        vulns.update(data["vulnerabilities"] or {})
+        audited.append(d or ".")
     if not audited:
-        r.rate("NV"); r.found.append("npm audit didn't return a result (offline or registry error).")
+        r.rate("NV"); r.found.append("npm audit didn't return a result (offline, behind a proxy, or a registry error).")
         return r
     bad = []
     for name, v in vulns.items():
@@ -604,15 +639,11 @@ def check_14(repo, opts):
     writes = [(k, v) for k, v in repo.scripts.items()
               if PROD_WRITE.search(str(v)) and "--dry-run" not in str(v)
               and not (NON_PROD.search(f"{k} {v}") and not re.search("prod", f"{k} {v}", re.I))]
-    settings = [p for p in (".claude/settings.json", ".claude/settings.local.json") if p in repo.files
-                or os.path.exists(os.path.join(repo.root, p))]
-    allow, deny, mode = [], [], None
-    for p in settings:
-        s = repo._json(p) or {}
-        perms = s.get("permissions") or {}
-        allow += perms.get("allow") or []
-        deny += perms.get("deny") or []
-        mode = perms.get("defaultMode") or mode
+    # Only the committed, shared settings, and only their permissions. Personal settings files
+    # (settings.local.json) aren't part of the app and can hold keys, so they're never opened.
+    perms = ((repo._json(".claude/settings.json") or {}).get("permissions") or {}) \
+        if ".claude/settings.json" in repo.files else {}
+    allow, deny, mode = perms.get("allow") or [], perms.get("deny") or [], perms.get("defaultMode")
     if mode == "bypassPermissions":
         r.rate("R"); r.found.append("Claude Code is set to run any command without asking (bypassPermissions).")
     if any(re.fullmatch(r"Bash(\(\*\))?", a) for a in allow):

@@ -4,7 +4,7 @@ A free production-readiness check for apps built with AI coding tools. It's a pl
 
 - **Static:** plain scripts, no AI judgement. The same repo gives the same report.
 - **Read-only:** it changes nothing in your repository. The report is saved to `~/.thetis-check/reports/`, with a formatted copy you can open in your browser, print or share.
-- **Private:** your code never leaves your machine. The dependency check sends package names and versions (not code) to the npm registry; `--offline` skips it.
+- **Private:** your code never leaves your machine, and the check never opens secret files, data dumps or your personal settings. The dependency check sends package names and versions (not code) to the public npm registry, without your npm login or settings; `--offline` skips it.
 
 ## Install
 

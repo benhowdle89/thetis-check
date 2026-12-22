@@ -17,7 +17,7 @@ The user can't see command output: it's collapsed in their view. So **your final
    ```bash
    python3 -I "${CLAUDE_SKILL_DIR}/scripts/thetis_check.py" $ARGUMENTS
    ```
-   With no arguments it checks the current directory. `--offline` skips the dependency check, the only part that uses the network: it sends package names and versions, never code, to the npm registry.
+   With no arguments it checks the current directory. `--offline` skips the dependency check, the only part that uses the network: it sends package names and versions, never code, to the public npm registry, without the user's npm login or settings.
 3. Reply with the report, verbatim, as described above.
 
 ## Rules
