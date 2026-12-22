@@ -1,6 +1,6 @@
 {
   "name": "thetis-check",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Free production-readiness check for apps built with AI coding tools: 14 basic static checks, read-only, no AI judgement.",
   "author": {
     "name": "Ben Howdle",
@@ -8,7 +8,6 @@
     "url": "https://thetis.benhowdle.im"
   },
   "homepage": "https://thetis.benhowdle.im",
-  "icon": "./assets/icon.png",
   "keywords": [
     "security",
     "production-readiness",

@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 SITE = "https://thetis.benhowdle.im"
 EMAIL = "hello@benhowdle.im"
 
